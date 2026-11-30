@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BIGO — калькулятор добива</title>
+<link rel="stylesheet" href="style.css"><script defer src="app.js"></script>
+</head>
+<body><main>
+<header><div><p class="eyebrow">BIGO · ФИНАНСОВЫЙ КАЛЬКУЛЯТОР</p><h1>Калькулятор добива</h1><p>Порог безубыточности, региональные условия и чистая прибыль. Все расчёты в долларах США.</p></div><div class="actions header-actions"><button id="copyLog" type="button">Копировать JSON-лог</button><button id="resetInputs" class="secondary">Сбросить ввод</button></div></header>
+<p id="copyStatus" class="notice" role="status" aria-live="polite"></p><textarea id="logText" aria-label="Диагностический отчёт" readonly hidden></textarea>
+<div id="storageStatus" class="notice" hidden></div>
+<section><h2>1. Исходные данные</h2><div class="fields">
+<label>Текущие бобы СНГ<input id="regional" type="number" min="0" step="1" value="28150"><small class="error"></small></label>
+<label>Текущие остальные бобы<input id="foreign" type="number" min="0" step="1" value="23411"><small class="error"></small></label>
+<label>Стаж ведущего<select id="tenure"><option value="novice">Первые 2 месяца включительно</option><option value="experienced" selected>С 3-го месяца и далее</option></select><small class="error"></small><small>Определяет доступные уровни и комиссии.</small></label>
+<label>Целевой план<select id="target"></select><small class="error"></small></label>
+<label>Региональный минимум, % от нижней границы<input id="percent" type="number" min="0" max="100" step="any"><small class="error"></small><small id="percentHint"></small></label>
+<label>Бобов за 1 доллар при выводе<input id="rate" type="number" min="0.000001" step="any" value="210"><small class="error"></small></label>
+<label>Комиссия без добива<select id="baselineMode"><option value="auto">Автоматически по таблице</option><option value="manual">Указать вручную</option></select><small class="error"></small></label>
+<label id="manualWrap" hidden>Комиссия без добива, $<input id="manualCommission" type="number" min="0" step="any" value="240"><small class="error"></small></label>
+<label>Если превышен диапазон, но региональный минимум следующего уровня не выполнен<select id="policy"><option value="fallback">Высший уровень с выполненными минимумами</option><option value="strict">Только уровень текущего диапазона (иначе 0 $)</option></select><small class="error"></small></label>
+</div><div id="customFields" class="fields subpanel" hidden>
+<label>Custom — нижняя граница<input id="customMin" type="number" min="1" step="1" value="80000"><small class="error"></small></label>
+<label>Custom — верхняя граница (пусто = без лимита)<input id="customMax" type="number" min="1" step="1" value="119999"><small class="error"></small></label>
+<label>Custom — комиссия, $<input id="customCommission" type="number" min="0" step="any" value="600"><small class="error"></small></label>
+</div><p id="currentSummary" class="notice"></p></section>
+<section><h2>2. Стоимость покупки</h2><div class="fields">
+<label>Валюта цены<select id="currency"><option value="USD">Доллар США</option><option value="RUB">Российский рубль</option><option value="USDT">USDT</option></select><small class="error"></small></label>
+<label id="rubWrap" hidden>Рублей за 1 USDT<input id="rubRate" type="number" min="0.000001" step="any" value="87"><small class="error"></small></label>
+<label id="usdtWrap" hidden>Долларов США за 1 USDT<input id="usdtRate" type="number" min="0.000001" step="any" value="1.032"><small class="error"></small></label>
+<label>Алмазов в пакете<input id="pack" type="number" min="1" step="1" value="5000"><small class="error"></small></label>
+<label>Бобов за 1 алмаз<input id="ratio" type="number" min="0.000001" step="any" value="1"><small class="error"></small></label>
+<label>Цена пакета СНГ<input id="priceR" type="number" min="0" step="any" value="102.82"><small class="error"></small></label>
+<label>Цена пакета остальных бобов<input id="priceF" type="number" min="0" step="any" value="102.82"><small class="error"></small></label>
+<label>Режим покупки<select id="packMode"><option value="linear">Пропорциональная цена</option><option value="whole">Оплата целыми пакетами</option></select><small class="error"></small></label>
+</div><p id="priceSummary" class="notice"></p><p class="muted">При оплате целыми пакетами стоимость округляется вверх отдельно для каждого типа; неотправленный остаток алмазов не учитывается как доход.</p></section>
+<section><div class="sectionhead"><h2>3. Региональные условия и планируемый добив</h2><button id="autoFill" class="secondary">Подставить минимум</button></div><div id="requirements" class="metrics"></div><p id="rangeMessage" class="notice"></p><div class="fields">
+<label>Планируемый добив СНГ<input id="buyR" type="number" min="0" step="1"><small class="error"></small></label>
+<label>Планируемый добив не СНГ<input id="buyF" type="number" min="0" step="1"><small class="error"></small></label>
+</div><p id="planStatus" class="notice"></p></section>
+<div id="results">
+<section><h2>4. Сравнение двух сценариев</h2><div id="profitCards" class="metrics"></div><div class="tablewrap"><table><thead><tr><th>Показатель</th><th>Без добива</th><th>С добивом</th></tr></thead><tbody id="comparison"></tbody></table></div><p id="commissionNote" class="muted"></p></section>
+<section><h2>5. Экономика добива и безубыточность</h2><div class="tablewrap tablewrap--two-columns"><table><tbody id="economics"></tbody></table></div><p id="thresholdNote" class="muted"></p></section>
+<section><h2>6. Сводная таблица порогов безубыточности</h2><p class="muted">Только уровни, доступные при выбранном стаже. Для каждого уровня: комиссия предыдущего уровня → комиссия выбранного уровня; весь добив покупается по цене СНГ. Региональный минимум должен выполняться отдельно. Это справочные пороги, а не гарантия комиссии при вашем текущем распределении.</p><div id="thresholdTable" class="tablewrap"></div></section>
+</div>
+<section><details id="editor"><summary>7. Редактор таблицы планов</summary><p>Заводские значения взяты из предоставленной таблицы для обеих категорий стажа. Пустая комиссия означает, что уровень закрыт для этой категории; 0 означает доступный уровень без комиссии. Верхняя граница последнего уровня может быть пустой. Изменения применяются только после сохранения корректной таблицы.</p><div class="tablewrap"><table class="editor"><thead><tr><th>Уровень</th><th>От бобов</th><th>До бобов</th><th>Минимум СНГ</th><th>Комиссия до 2 мес., $</th><th>Комиссия с 3 мес., $</th><th>Действие</th></tr></thead><tbody id="editorRows"></tbody></table></div><p id="editorError" class="notice" hidden></p><div class="actions"><button id="addRow" class="secondary">Добавить уровень</button><button id="saveRows">Сохранить таблицу</button><button id="resetRows" class="secondary">Восстановить заводскую</button></div></details></section>
+<footer>Автономный файл: данные сохраняются только в локальном хранилище браузера, если оно доступно. Комиссия определяется по выбранному правилу; реальные условия платформы необходимо подтвердить отдельно.</footer>
+</main></body></html>
