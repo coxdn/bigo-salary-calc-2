@@ -5,7 +5,7 @@ const DEFAULT_PLANS = [
  ['S1',160000,199999,112000,1200],['S2',200000,259999,140000,1500],['S3',260000,329999,168000,1800],['S4',330000,429999,210000,2200],['S5',430000,549999,266000,2800],['S6',550000,679999,333000,3500],['S7',680000,849999,400000,4200],['S8',850000,1049999,500000,5200],['S9',1050000,1299999,595000,6200],['S10',1300000,1599999,690000,7200],['S11',1600000,1999999,825000,8600],['S12',2000000,2499999,1000000,10400],['S13',2500000,3199999,1250000,13000],['S14',3200000,3999999,1520000,16000],['S15',4000000,4999999,1900000,20000],['S16',5000000,null,2370000,25000]
 ].map(([name,min,max,regional,commission])=>({name,min,max,regional,commission,noviceCommission:({E:50,D:100,C:280})[name]??commission}));
 const WITHDRAWAL_BEANS_PER_USD=210;
-const DEFAULT_INPUTS={tenure:'experienced',regional:'28150',foreign:'23411',targetMode:'auto',target:'50000',percent:'70',baselineMode:'auto',manualCommission:'240',policy:'fallback',customMin:'80000',customMax:'119999',customCommission:'600',currency:'USD',rubRate:'87',usdtRate:'1.032',pack:'5000',ratio:'1',priceR:'102.82',priceF:'102.82',packMode:'linear',buyR:'6850',buyF:'0'};
+const DEFAULT_INPUTS={tenure:'experienced',regional:'28150',foreign:'23411',targetMode:'auto',target:'80000',percent:'70',baselineMode:'auto',manualCommission:'240',policy:'fallback',customMin:'80000',customMax:'119999',customCommission:'600',currency:'USD',rubRate:'87',usdtRate:'1.032',pack:'5000',ratio:'1',priceR:'102.82',priceF:'102.82',packMode:'linear',buyR:'27850',buyF:'589'};
 const PLAN_KEY='bigo-calculator.plans.v2', LEGACY_PLAN_KEY='bigo-calculator.plans.v1', INPUT_KEY='bigo-calculator.inputs.v1';
 const $=id=>document.getElementById(id);
 const clone=x=>JSON.parse(JSON.stringify(x));
@@ -25,7 +25,7 @@ const floor=x=>Math.floor(x+1e-9);
 let plans=clone(DEFAULT_PLANS), autoBuy=true, storageMessage='', lastCalculation=null;
 const DRAFT_KEY='bigo-calculator.editor-draft.v1';
 const PROFILE_KEY='bigo-calculator.profiles.v1';
-const APP_VERSION='4.3.1';
+const APP_VERSION='4.3.2';
 let lastRenderedTarget=null;
 let profileStore={version:1,activeId:null,entries:[]}, profilesReady=false;
 function storageError(){storageMessage='Локальное хранилище недоступно или повреждено. Изменения могут не сохраниться после закрытия страницы.';$('storageStatus').hidden=false;$('storageStatus').textContent=storageMessage;}
@@ -68,14 +68,15 @@ function populateTargets(preferred){
  if(!sel.value&&preferred!==''){const next=available.find(p=>p.min>=Number(preferred));sel.value=String((next??available.at(-1))?.min??'custom');}
 }
 function setTargetPercent(){const p=availablePlans().find(p=>String(p.min)===$('target').value);if(p)$('percent').value=String(p.regional/p.min*100);}
-function nearestTargetPlan(regional,foreign,table,policy){
- const total=regional+foreign,current=choosePlan(total,regional,table,policy);
+function nearestTargetPlan(regional,foreign,table){
+ const total=regional+foreign;
+ const highest=table.at(-1);
  for(const plan of table){
-  if(current&&plan.min<=current.min)continue;
+  if(plan.min<=total&&plan!==highest)continue;
   const needs=getNeeds({target:plan,r:regional,total});
   if(needs.reqTotal<=needs.maxAdd)return plan;
  }
- return current&&inRange(total,current)?current:null;
+ return null;
 }
 function refreshTargetSelection(){
  const select=$('target'),hint=$('targetSelectionStatus');
@@ -87,12 +88,12 @@ function refreshTargetSelection(){
   const valid=inputs.every((input,i)=>input.value.trim()&&!input.validity.badInput&&Number.isSafeInteger(beans[i])&&beans[i]>=0&&beans[i]<=MAX_BEANS);
   if(valid){
    const [regional,foreign]=beans,table=availablePlans();
-   const plan=nearestTargetPlan(regional,foreign,table,$('policy').value);
+   const plan=nearestTargetPlan(regional,foreign,table);
    const value=plan?String(plan.min):'';
    if(select.value!==value){select.value=value;setTargetPercent();autoBuy=true;}
    if(plan){
     const reached=qualify(regional+foreign,regional,plan);
-    message=reached?`Достигнут последний доступный план ${plan.name} · ${money(plan.commission)}.`:`Автоматически выбран план ${plan.name} · ${money(plan.commission)}.`;
+    message=reached?`Достигнут последний доступный план ${plan.name} · ${money(plan.commission)}.`:`По общему количеству бобов выбран план ${plan.name} · ${money(plan.commission)}.`;
     tone='good';
    }else{message='Нет достижимого плана для введённых бобов. Можно выбрать цель вручную.';tone='warn';}
   }else{message='Введите корректное количество бобов для автоподбора.';}

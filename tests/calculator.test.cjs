@@ -72,15 +72,21 @@ test('profile storage validation preserves arbitrary entered strings and rejects
  assert.equal(validProfileStore({...store,entries:[{...entry,draft:{rows:[{}]}}]}),false);
 });
 
-test('automatic target selects the next reachable salary level using total, regional minimum and tenure',()=>{
+test('automatic target advances to the next total-bean threshold even if the current range misses its regional minimum',()=>{
  const experienced=activePlans(DEFAULT_PLANS,'experienced'),novice=activePlans(DEFAULT_PLANS,'novice');
- const target=(r,f,table=experienced,policy='fallback')=>nearestTargetPlan(r,f,table,policy)?.name;
+ const target=(r,f,table=experienced)=>nearestTargetPlan(r,f,table)?.name;
  assert.equal(target(0,0),'D');assert.equal(target(0,0,novice),'E');
- assert.equal(target(28150,23411),'B−');
+ assert.equal(target(3000,26999),'C');
+ assert.equal(target(3000,27000),'B−');
+ assert.equal(target(10000,20000),'B−');
+ assert.equal(target(21000,9000),'B−');
+ assert.equal(target(3000,27000,novice),'B−');
+ assert.equal(target(28150,23411),'B+');
  assert.equal(target(35000,15000),'B+');
- assert.equal(target(20000,59000),'B+'); // B− would exceed its upper bound after the regional top-up.
- assert.equal(target(28150,23411,experienced,'strict'),'B−');
+ assert.equal(target(20000,59000),'B+');
+ assert.equal(target(0,79000),'S1'); // B+ and A would exceed their upper bounds after the regional top-up.
  assert.equal(target(2370000,2630000),'S16');
+ assert.equal(target(1000000,4000000),'S16');
  const finite=experienced.slice(0,1);
  assert.equal(target(9000,12000,finite),'D');
  assert.equal(target(30000,0,finite),undefined);
