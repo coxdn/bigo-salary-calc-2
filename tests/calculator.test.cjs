@@ -1,6 +1,6 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {DEFAULT_PLANS,DEFAULT_INPUTS,activePlans,thresholdPricing,calculateThresholds,cost,nextProfileSequence,profileNameError,validProfileStore}=require('../app.js');
+const {DEFAULT_PLANS,DEFAULT_INPUTS,activePlans,thresholdPricing,calculateThresholds,cost,nextProfileSequence,profileNameError,validProfileStore,nearestTargetPlan,restoredInputs,currentScenarioInputs,calculateCurrentScenarios}=require('../app.js');
 
 test('the first four thresholds match the supplied reference and each is the exact integer boundary',()=>{
  const pricing=thresholdPricing(DEFAULT_INPUTS);
@@ -61,4 +61,53 @@ test('profile storage validation preserves arbitrary entered strings and rejects
  assert.equal(validProfileStore({...store,entries:[{...entry,plans:[]}]}),false);
  assert.equal(validProfileStore({...store,entries:[{...entry,values:{}}]}),false);
  assert.equal(validProfileStore({...store,entries:[{...entry,draft:{rows:[{}]}}]}),false);
+});
+
+test('automatic target selects the next reachable salary level using total, regional minimum and tenure',()=>{
+ const experienced=activePlans(DEFAULT_PLANS,'experienced'),novice=activePlans(DEFAULT_PLANS,'novice');
+ const target=(r,f,table=experienced,policy='fallback')=>nearestTargetPlan(r,f,table,policy)?.name;
+ assert.equal(target(0,0),'D');assert.equal(target(0,0,novice),'E');
+ assert.equal(target(28150,23411),'B−');
+ assert.equal(target(35000,15000),'B+');
+ assert.equal(target(20000,59000),'B+'); // B− would exceed its upper bound after the regional top-up.
+ assert.equal(target(28150,23411,experienced,'strict'),'B−');
+ assert.equal(target(2370000,2630000),'S16');
+ const finite=experienced.slice(0,1);
+ assert.equal(target(9000,12000,finite),'D');
+ assert.equal(target(30000,0,finite),undefined);
+});
+
+test('saved profiles from the previous version adopt automatic selection and preserve Custom',()=>{
+ const {targetMode,...legacy}=DEFAULT_INPUTS;
+ const entry={id:'old',sequence:1,name:'001',values:legacy,autoBuy:true,plans:structuredClone(DEFAULT_PLANS)};
+ assert.ok(validProfileStore({version:1,activeId:'old',entries:[entry]}));
+ assert.equal(restoredInputs(legacy).targetMode,'auto');
+ assert.equal(restoredInputs({...legacy,target:'custom'}).targetMode,'manual');
+ assert.equal(restoredInputs({...legacy,targetMode:'manual'}).targetMode,'manual');
+});
+
+test('current profitability uses entered beans instead of assuming the theoretical break-even amount',()=>{
+ const values=DEFAULT_INPUTS,pricing=thresholdPricing(values),table=activePlans(DEFAULT_PLANS,'experienced');
+ const rows=calculateCurrentScenarios(currentScenarioInputs(values,pricing),table);
+ assert.equal(rows[0].status,'Диапазон пройден');
+ assert.equal(rows[1].status,'Диапазон пройден');
+ assert.equal(rows[2].buy,6850);assert.equal(rows[2].buyR,6850);assert.equal(rows[2].status,'Окупается');
+ assert.equal(rows[3].buy,28439);assert.equal(rows[3].status,'Не окупается');
+ assert.ok(Math.abs(rows[3].netProfit+89.40)<0.01);
+ const already=calculateCurrentScenarios(currentScenarioInputs({...values,regional:'35000',foreign:'15000'},pricing),table);
+ assert.equal(already[2].status,'Уже выполнен');assert.equal(already[2].netProfit,0);
+ const impossible=calculateCurrentScenarios(currentScenarioInputs({...values,regional:'0',foreign:'79999'},pricing),table);
+ assert.equal(impossible[2].status,'Недостижим');
+ assert.equal(currentScenarioInputs({...values,priceF:''},pricing),null);
+});
+
+test('current profitability accounts for both prices, packages and a manual starting commission',()=>{
+ const values={...DEFAULT_INPUTS,regional:'35000',foreign:'34000',packMode:'whole',priceR:'100',priceF:'10',baselineMode:'manual',manualCommission:'500'};
+ const current=currentScenarioInputs(values,thresholdPricing(values));
+ const row=calculateCurrentScenarios(current,activePlans(DEFAULT_PLANS,'experienced'))[3];
+ assert.equal(row.buy,21000);assert.equal(row.buyR,21000);assert.equal(row.buyF,0);
+ assert.equal(row.purchaseCost,500);assert.equal(row.netProfit,-300);assert.equal(row.status,'Не окупается');
+ const mixed={...values,regional:'56000',foreign:'13000',packMode:'linear'};
+ const mixedRow=calculateCurrentScenarios(currentScenarioInputs(mixed,thresholdPricing(mixed)),activePlans(DEFAULT_PLANS,'experienced'))[3];
+ assert.equal(mixedRow.buyR,0);assert.equal(mixedRow.buyF,11000);assert.equal(mixedRow.purchaseCost,22);assert.equal(mixedRow.status,'Окупается');
 });

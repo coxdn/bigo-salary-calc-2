@@ -8,6 +8,8 @@
 #thresholdTable thead th:first-child{background:#edf3f7;z-index:2}
 #thresholdTable tbody th{font-weight:400;vertical-align:top}
 #thresholdTable .emphasis th,#thresholdTable .emphasis td{font-weight:750;background:#f2f7fa}
+#thresholdTable .current-scenario th,#thresholdTable .current-scenario td{background:#eef8f5}
+#thresholdTable .current-scenario-start th,#thresholdTable .current-scenario-start td{border-top:3px solid var(--accent)}
 #thresholdTable tbody tr:last-child th{border-bottom:0}
 #thresholdTable .plan-title,#thresholdTable thead small{display:block}
 .table-scroll-hint{font-size:13px;color:var(--muted);margin-top:16px}
@@ -24,6 +26,14 @@
 @keyframes profile-switch{from{box-shadow:0 0 0 4px #33899a66}to{box-shadow:0 2px 7px #18253608}}
 @media(max-width:600px){.profile-form{align-items:stretch}.profile-form label{flex-basis:100%;max-width:none}.profile-form button{flex:1 1 140px}#thresholdTable{--plan-width:148px}}
 @media(prefers-reduced-motion:reduce){.profile-switched{animation:none}}
+
+#targetSelectionStatus{min-height:2.8em;font-weight:600}
+#target.target-changed{animation:target-switch 1.65s ease-out}
+@keyframes target-switch{
+  0%,24%{background-color:#d7f5e6;border-color:#08734e;box-shadow:0 0 0 4px #38af7960}
+  100%{background-color:#fff;border-color:#aebccb;box-shadow:0 0 0 0 transparent}
+}
+@media(prefers-reduced-motion:reduce){#target.target-changed{animation:none;border-color:var(--good)}}
 
 #copyStatus:empty{display:none}.header-actions{margin:0}#logText{width:100%;min-height:200px;resize:vertical;padding:12px;border:1px solid var(--line);border-radius:7px;font:13px/1.4 monospace;color:var(--ink);background:var(--paper)}
 

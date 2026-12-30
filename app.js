@@ -4,7 +4,7 @@ const DEFAULT_PLANS = [
  ['E',5000,9999,3500,null],['D',10000,29999,7000,85],['C',30000,49999,21000,240],['B−',50000,79999,35000,400],['B+',80000,119999,56000,600],['A',120000,159999,84000,900],
  ['S1',160000,199999,112000,1200],['S2',200000,259999,140000,1500],['S3',260000,329999,168000,1800],['S4',330000,429999,210000,2200],['S5',430000,549999,266000,2800],['S6',550000,679999,333000,3500],['S7',680000,849999,400000,4200],['S8',850000,1049999,500000,5200],['S9',1050000,1299999,595000,6200],['S10',1300000,1599999,690000,7200],['S11',1600000,1999999,825000,8600],['S12',2000000,2499999,1000000,10400],['S13',2500000,3199999,1250000,13000],['S14',3200000,3999999,1520000,16000],['S15',4000000,4999999,1900000,20000],['S16',5000000,null,2370000,25000]
 ].map(([name,min,max,regional,commission])=>({name,min,max,regional,commission,noviceCommission:({E:50,D:100,C:280})[name]??commission}));
-const DEFAULT_INPUTS={tenure:'experienced',regional:'28150',foreign:'23411',target:'80000',percent:'70',rate:'210',baselineMode:'auto',manualCommission:'240',policy:'fallback',customMin:'80000',customMax:'119999',customCommission:'600',currency:'USD',rubRate:'87',usdtRate:'1.032',pack:'5000',ratio:'1',priceR:'102.82',priceF:'102.82',packMode:'linear',buyR:'27850',buyF:'589'};
+const DEFAULT_INPUTS={tenure:'experienced',regional:'28150',foreign:'23411',targetMode:'auto',target:'50000',percent:'70',rate:'210',baselineMode:'auto',manualCommission:'240',policy:'fallback',customMin:'80000',customMax:'119999',customCommission:'600',currency:'USD',rubRate:'87',usdtRate:'1.032',pack:'5000',ratio:'1',priceR:'102.82',priceF:'102.82',packMode:'linear',buyR:'6850',buyF:'0'};
 const PLAN_KEY='bigo-calculator.plans.v2', LEGACY_PLAN_KEY='bigo-calculator.plans.v1', INPUT_KEY='bigo-calculator.inputs.v1';
 const $=id=>document.getElementById(id);
 const clone=x=>JSON.parse(JSON.stringify(x));
@@ -24,7 +24,8 @@ const floor=x=>Math.floor(x+1e-9);
 let plans=clone(DEFAULT_PLANS), autoBuy=true, storageMessage='', lastCalculation=null;
 const DRAFT_KEY='bigo-calculator.editor-draft.v1';
 const PROFILE_KEY='bigo-calculator.profiles.v1';
-const APP_VERSION='4.2.0';
+const APP_VERSION='4.3.0';
+let lastRenderedTarget=null;
 let profileStore={version:1,activeId:null,entries:[]}, profilesReady=false;
 function storageError(){storageMessage='Локальное хранилище недоступно или повреждено. Изменения могут не сохраниться после закрытия страницы.';$('storageStatus').hidden=false;$('storageStatus').textContent=storageMessage;}
 function readStorage(key){try{const value=localStorage.getItem(key);return value?JSON.parse(value):null;}catch(e){storageError();return null;}}
@@ -58,8 +59,57 @@ function migratePlans(rows){
  return validPlans(migrated)?migrated:null;
 }
 function availablePlans(){return activePlans(plans,$('tenure').value);}
-function populateTargets(preferred){const sel=$('target');const available=availablePlans();sel.replaceChildren();for(const p of available){const o=new Option(levelName(p)+' · '+money(p.commission),String(p.min));sel.add(o);}sel.add(new Option('Custom — свой план','custom'));sel.value=String(preferred);if(!sel.value){const next=available.find(p=>p.min>=Number(preferred));sel.value=String((next??available.at(-1))?.min??'custom');}}
+function populateTargets(preferred){
+ const sel=$('target'),available=availablePlans();sel.replaceChildren();
+ const empty=new Option('Нет доступного плана','');empty.disabled=true;empty.hidden=true;sel.add(empty);
+ for(const p of available)sel.add(new Option(levelName(p)+' · '+money(p.commission),String(p.min)));
+ sel.add(new Option('Custom — свой план','custom'));sel.value=String(preferred);
+ if(!sel.value&&preferred!==''){const next=available.find(p=>p.min>=Number(preferred));sel.value=String((next??available.at(-1))?.min??'custom');}
+}
 function setTargetPercent(){const p=availablePlans().find(p=>String(p.min)===$('target').value);if(p)$('percent').value=String(p.regional/p.min*100);}
+function nearestTargetPlan(regional,foreign,table,policy){
+ const total=regional+foreign,current=choosePlan(total,regional,table,policy);
+ for(const plan of table){
+  if(current&&plan.min<=current.min)continue;
+  const needs=getNeeds({target:plan,r:regional,total});
+  if(needs.reqTotal<=needs.maxAdd)return plan;
+ }
+ return current&&inRange(total,current)?current:null;
+}
+function refreshTargetSelection(){
+ const select=$('target'),hint=$('targetSelectionStatus');
+ const previous=lastRenderedTarget??select.value;
+ let message='Цель выбрана вручную. Для автоматического подбора переключите режим.',tone='';
+ if($('targetMode').value==='auto'){
+  const inputs=[$('regional'),$('foreign')];
+  const beans=inputs.map(input=>Number(input.value));
+  const valid=inputs.every((input,i)=>input.value.trim()&&!input.validity.badInput&&Number.isSafeInteger(beans[i])&&beans[i]>=0&&beans[i]<=MAX_BEANS);
+  if(valid){
+   const [regional,foreign]=beans,table=availablePlans();
+   const plan=nearestTargetPlan(regional,foreign,table,$('policy').value);
+   const value=plan?String(plan.min):'';
+   if(select.value!==value){select.value=value;setTargetPercent();autoBuy=true;}
+   if(plan){
+    const reached=qualify(regional+foreign,regional,plan);
+    message=reached?`Достигнут последний доступный план ${plan.name} · ${money(plan.commission)}.`:`Автоматически выбран план ${plan.name} · ${money(plan.commission)}.`;
+    tone='good';
+   }else{message='Нет достижимого плана для введённых бобов. Можно выбрать цель вручную.';tone='warn';}
+  }else{message='Введите корректное количество бобов для автоподбора.';}
+ }
+ if(hint.textContent!==message)hint.textContent=message;
+ hint.className=tone;
+ if(previous!==select.value){
+  select.classList.remove('target-changed');
+  void select.offsetWidth;
+  select.classList.add('target-changed');
+ }
+ lastRenderedTarget=select.value;
+}
+function restoredInputs(saved){
+ const values={...DEFAULT_INPUTS,...saved};
+ if(saved?.targetMode!=='auto'&&saved?.targetMode!=='manual')values.targetMode=saved?.target==='custom'?'manual':'auto';
+ return values;
+}
 function showFields(){const custom=$('target').value==='custom';$('customFields').hidden=!custom;$('manualWrap').hidden=$('baselineMode').value!=='manual';$('rubWrap').hidden=$('currency').value!=='RUB';$('usdtWrap').hidden=$('currency').value==='USD';}
 function getNumber(id,opts={}){const el=$(id);const v=el.value.trim();const n=Number(v);let msg='';if(!v&&opts.optional){mark(el,'');return null;}if(!v||!Number.isFinite(n)||el.validity.badInput)msg='Введите число';else if(opts.integer&&!Number.isSafeInteger(n))msg='Требуется целое число';else if(n<(opts.min??0)||n>(opts.max??1e9))msg='Допустимо: '+(opts.min??0)+'–'+(opts.max??1e9);mark(el,msg);if(msg)throw new Error(id);return n;}
 function collect(){let bad=false;const read=(id,opts)=>{try{return getNumber(id,opts);}catch{bad=true;return NaN;}};const integer={integer:true};const positive={min:0.000001};const r=read('regional',integer),f=read('foreign',integer),percent=read('percent',{max:100}),rate=read('rate',positive),pack=read('pack',{integer:true,min:1}),ratio=read('ratio',positive),priceR=read('priceR'),priceF=read('priceF');
@@ -83,13 +133,18 @@ function row(label,vals,cls=''){return `<tr class="${cls}"><td>${esc(label)}</td
 function uniformThreshold(d,delta,c){const unit=c/d.packBeans-1/d.rate;if(delta<0)return null;if(unit<=1e-14)return Infinity;let n=Math.max(0,floor(delta/unit));if(d.mode==='whole'){const k=Math.max(0,floor(n/d.packBeans));const bound=floor(k*d.packBeans);if(cost(bound,c,d)-bound/d.rate<=delta+1e-8)return bound;return Math.max(0,floor((k-1)*d.packBeans));}return n;}
 function cappedThreshold(d,delta,c,cap){const max=uniformThreshold(d,delta,c);if(max===null)return null;let n=Math.max(0,Math.min(cap,max));if(d.mode==='whole'&&cost(n,c,d)-n/d.rate>delta+1e-8)n=Math.max(0,floor(floor(n/d.packBeans)*d.packBeans));return n;}
 function currentCommission(d,table){const p=choosePlan(d.total,d.r,table,d.policy);return {p,value:d.manual===null?(p?.commission??0):d.manual};}
+function inputNumber(values,key,min=0,max=MAX_BEANS){
+ const raw=String(values[key]??'').trim(),number=Number(raw);
+ return raw&&Number.isFinite(number)&&number>=min&&number<=max?number:NaN;
+}
 function thresholdPricing(values){
- const read=(key,min=0,max=1e9)=>{const raw=String(values[key]??'').trim(),n=Number(raw);return raw&&Number.isFinite(n)&&n>=min&&n<=max?n:NaN;};
+ const read=(key,min=0,max=MAX_BEANS)=>inputNumber(values,key,min,max);
  const rate=read('rate',0.000001),pack=read('pack',1),ratio=read('ratio',0.000001),price=read('priceR');
  const rub=values.currency==='RUB'?read('rubRate',0.000001):1,usdt=values.currency!=='USD'?read('usdtRate',0.000001):1;
  const packBeans=pack*ratio;
  if(!['USD','RUB','USDT'].includes(values.currency)||!['linear','whole'].includes(values.packMode)||![rate,pack,ratio,price,rub,usdt].every(Number.isFinite)||!Number.isSafeInteger(pack)||!Number.isSafeInteger(Math.round(packBeans))||packBeans<1||Math.abs(packBeans-Math.round(packBeans))>1e-7)return null;
- return {rate,packBeans,cR:price*usdt/rub,mode:values.packMode};
+ const fx=usdt/rub;
+ return {rate,packBeans,cR:price*fx,mode:values.packMode,fx};
 }
 function calculateThresholds(d,table){
  const rows=[...table].sort((a,b)=>a.min-b.min);
@@ -100,20 +155,60 @@ function calculateThresholds(d,table){
   return {p,prev,before,delta,minEarn,buy,withdrawalIncome,additionalRevenue,purchaseCost,netProfit,feasible:netProfit!==null&&netProfit>=-1e-8};
  });
 }
-function renderThresholdTable(d,table){
- const data=calculateThresholds(d,table),wrap=$('thresholdTable'),scrollLeft=wrap.scrollLeft;
+function currentScenarioInputs(values,pricing){
+ const r=inputNumber(values,'regional'),f=inputNumber(values,'foreign'),priceF=inputNumber(values,'priceF');
+ const manual=values.baselineMode==='manual'?inputNumber(values,'manualCommission'):null;
+ if(!pricing||!Number.isSafeInteger(r)||!Number.isSafeInteger(f)||!Number.isFinite(priceF)||(manual!==null&&!Number.isFinite(manual)))return null;
+ const cF=priceF*pricing.fx;
+ return {...pricing,r,f,total:r+f,cF,uR:pricing.cR/pricing.packBeans,uF:cF/pricing.packBeans,policy:values.policy,manual};
+}
+function calculateCurrentScenarios(d,table){
+ if(!d)return [];
+ const base=currentCommission(d,table);
+ return table.map(plan=>{
+  const needs=getNeeds({...d,target:plan});
+  if(needs.maxAdd<0)return {plan,status:'Диапазон пройден',tone:''};
+  if(needs.reqTotal>needs.maxAdd)return {plan,status:'Недостижим',tone:'warn'};
+  if(needs.reqTotal===0)return {plan,status:'Уже выполнен',tone:'good',buy:0,buyR:0,buyF:0,purchaseCost:0,netProfit:0};
+  const [buyR,buyF]=suggested(d,needs);
+  const purchaseCost=cost(buyR,d.cR,d)+cost(buyF,d.cF,d);
+  const netProfit=plan.commission-base.value+needs.reqTotal/d.rate-purchaseCost;
+  const nearZero=Math.abs(netProfit)<0.005;
+  return {plan,buy:needs.reqTotal,buyR,buyF,purchaseCost,netProfit,
+   status:nearZero?'Около нуля':netProfit>0?'Окупается':'Не окупается',tone:nearZero?'warn':status(netProfit)};
+ });
+}
+function renderThresholdTable(d,table,current){
+ const scenarios=new Map(calculateCurrentScenarios(current,table).map(x=>[x.plan.min,x]));
+ const data=calculateThresholds(d,table).map(x=>({...x,currentScenario:scenarios.get(x.p.min)??null}));
+ const wrap=$('thresholdTable'),scrollLeft=wrap.scrollLeft;
  let html=`<table class="threshold-table" style="--plan-count:${data.length}"><caption class="sr-only">Порог безубыточности для каждого доступного плана, все суммы в долларах США</caption><colgroup><col class="threshold-label-column">${data.map(()=>'<col class="threshold-plan-column">').join('')}</colgroup><thead><tr><th scope="col">Показатель</th>`;
  html+=data.map(x=>`<th scope="col"><span class="plan-title">План ${num(x.p.min)}</span><small>${esc(x.p.name)}</small></th>`).join('')+'</tr></thead><tbody>';
- const val=(v,fn)=>v===null?'—':fn(v);
- const items=[['Уровень без добива',x=>x.prev?.name??'—'],['Уровень с добивом',x=>x.p.name],['Минимум уже заработанных бобов',x=>val(x.minEarn,num)],['Количество докупаемых бобов',x=>val(x.buy,num)],['Всего бобов после добива',x=>num(x.p.min)],['Минимум СНГ после добива',x=>num(x.p.regional)],['Комиссия без добива',x=>money(x.before)],['Комиссия с добивом',x=>money(x.p.commission)],['Прирост комиссии',x=>money(x.delta)],['Доход от купленных бобов при выводе',x=>val(x.withdrawalIncome,money)],['Прирост комиссии + доход от купленных бобов',x=>val(x.additionalRevenue,money)],['Стоимость добива',x=>val(x.purchaseCost,money)],['Чистая выгода',x=>val(x.netProfit,signed)],['Проверка окупаемости',x=>!x.buy?'Без добива':x.feasible?'Окупается':'Не окупается']];
+ const val=(v,fn)=>v==null?'—':fn(v);
+ const items=[['Уровень без добива',x=>x.prev?.name??'—'],['Уровень с добивом',x=>x.p.name],['Минимум уже заработанных бобов',x=>val(x.minEarn,num)],['Количество докупаемых бобов',x=>val(x.buy,num)],['Всего бобов после добива',x=>num(x.p.min)],['Минимум СНГ после добива',x=>num(x.p.regional)],['Комиссия без добива',x=>money(x.before)],['Комиссия с добивом',x=>money(x.p.commission)],['Прирост комиссии',x=>money(x.delta)],['Доход от купленных бобов при выводе',x=>val(x.withdrawalIncome,money)],['Прирост комиссии + доход от купленных бобов',x=>val(x.additionalRevenue,money)],['Стоимость добива',x=>val(x.purchaseCost,money)],['Чистая выгода',x=>val(x.netProfit,signed)]];
  for(const [label,fn] of items){const emphasis=['Минимум уже заработанных бобов','Прирост комиссии + доход от купленных бобов','Стоимость добива','Чистая выгода'].includes(label);html+=`<tr${emphasis?' class="emphasis"':''}><th scope="row">${esc(label)}</th>${data.map(x=>`<td>${esc(fn(x))}</td>`).join('')}</tr>`;}
+ const actualRows=[
+  ['Сколько докупить сейчас',x=>val(x?.buy,num)],
+  ['Из них бобы СНГ',x=>val(x?.buyR,num)],
+  ['Из них бобы не СНГ',x=>val(x?.buyF,num)],
+  ['Стоимость добива сейчас',x=>val(x?.purchaseCost,money)],
+  ['Чистая выгода сейчас',x=>val(x?.netProfit,signed),true],
+  ['Окупаемость при текущих бобах',x=>x?.status??'—',true]
+ ];
+ for(const [index,[label,fn,highlight]] of actualRows.entries()){
+  html+=`<tr class="current-scenario${index===0?' current-scenario-start':''}${highlight?' emphasis':''}"><th scope="row">${esc(label)}</th>${data.map(x=>`<td${highlight&&x.currentScenario?.tone?` class="${x.currentScenario.tone}"`:''}>${esc(fn(x.currentScenario))}</td>`).join('')}</tr>`;
+ }
  wrap.innerHTML=html+'</tbody></table>';wrap.scrollLeft=scrollLeft;return data;
 }
 function renderThresholdSummary(){
- const d=thresholdPricing(inputValues());$('thresholdTable').hidden=!d;$('thresholdStatus').hidden=!!d;$('thresholdPriceSummary').hidden=!d;$('thresholdScrollHint').hidden=!d;
+ const values=inputValues(),d=thresholdPricing(values);$('thresholdTable').hidden=!d;$('thresholdStatus').hidden=!!d;$('thresholdPriceSummary').hidden=!d;$('thresholdScrollHint').hidden=!d;$('thresholdCurrentSummary').hidden=!d;
  if(!d){notice('thresholdStatus','Для сводной таблицы укажите корректные цену СНГ, размер пакета, валютные курсы и курс вывода.','bad');return null;}
  $('thresholdPriceSummary').textContent=`Стаж: ${$('tenure').value==='novice'?'первые 2 месяца':'с 3-го месяца'}. Пакет: ${money(d.cR)} за ${num(d.packBeans)} бобов СНГ. Вывод: ${num(d.rate)} бобов за 1 $. Покупка: ${d.mode==='whole'?'целыми пакетами':'пропорционально'}.`;
- return renderThresholdTable(d,availablePlans());
+ const current=currentScenarioInputs(values,d);
+ $('thresholdCurrentSummary').textContent=current?`Текущие бобы: ${num(current.total)} (СНГ ${num(current.r)}, не СНГ ${num(current.f)}). В последних шести строках — расчёт минимального добива до каждого плана.`:'Для проверки текущей окупаемости заполните количество бобов, обе цены и ручную комиссию, если она включена.';
+ const percent=inputNumber(values,'percent',0,100);
+ const table=availablePlans().map(plan=>String(plan.min)===values.target&&Number.isFinite(percent)?{...plan,regional:Math.abs(percent-plan.regional/plan.min*100)<1e-10?plan.regional:ceil(plan.min*percent/100)}:plan);
+ return renderThresholdTable(d,table,current);
 }
 function inputValues(){return Object.fromEntries(Object.keys(DEFAULT_INPUTS).map(id=>[id,$(id).value]));}
 function saveInputs(){writeStorage(INPUT_KEY,{values:inputValues(),autoBuy});syncActiveProfile();}
@@ -128,7 +223,8 @@ function validProfileStore(value){
  if(!value||value.version!==1||!Array.isArray(value.entries))return false;
  const ids=new Set(),names=new Set(),sequences=new Set();
  for(const p of value.entries){
-  if(!p||typeof p.id!=='string'||!p.id||ids.has(p.id)||!Number.isSafeInteger(p.sequence)||p.sequence<1||sequences.has(p.sequence)||typeof p.name!=='string'||!p.name.trim()||p.name!==p.name.trim()||p.name.length>80||names.has(p.name.toLocaleLowerCase())||!p.values||!Object.keys(DEFAULT_INPUTS).every(k=>typeof p.values[k]==='string')||typeof p.autoBuy!=='boolean'||!validPlans(p.plans))return false;
+  if(!p||typeof p.id!=='string'||!p.id||ids.has(p.id)||!Number.isSafeInteger(p.sequence)||p.sequence<1||sequences.has(p.sequence)||typeof p.name!=='string'||!p.name.trim()||p.name!==p.name.trim()||p.name.length>80||names.has(p.name.toLocaleLowerCase())||!p.values||!Object.keys(DEFAULT_INPUTS).every(k=>k==='targetMode'||typeof p.values[k]==='string')||typeof p.autoBuy!=='boolean'||!validPlans(p.plans))return false;
+  if(p.values.targetMode!==undefined&&!['auto','manual'].includes(p.values.targetMode))return false;
   if(p.draft&&(!Array.isArray(p.draft.rows)||p.draft.rows.length>200||!p.draft.rows.every(r=>r&&['name','min','max','regional','noviceCommission','commission'].every(k=>typeof r[k]==='string'))))return false;
   ids.add(p.id);names.add(p.name.toLocaleLowerCase());sequences.add(p.sequence);
  }
@@ -150,7 +246,7 @@ function renderProfiles(){
 }
 function applyProfile(profile){
  profilesReady=false;plans=clone(profile.plans);writeStorage(PLAN_KEY,plans);
- const values={...DEFAULT_INPUTS,...profile.values};$('tenure').value=values.tenure==='novice'?'novice':'experienced';populateTargets(values.target);for(const id of Object.keys(DEFAULT_INPUTS))if(id!=='target'&&id!=='tenure')$(id).value=values[id];autoBuy=profile.autoBuy;
+ const values=restoredInputs(profile.values);$('tenure').value=values.tenure==='novice'?'novice':'experienced';populateTargets(values.target);for(const id of Object.keys(DEFAULT_INPUTS))if(id!=='target'&&id!=='tenure')$(id).value=values[id];autoBuy=profile.autoBuy;
  drawEditor();applyEditorDraft(profile.draft);writeStorage(DRAFT_KEY,{rows:editorDraft(),open:$('editor').open});profilesReady=true;render();
 }
 function switchProfile(id){
@@ -191,7 +287,7 @@ async function copyDiagnostic(){
  if(copied){area.hidden=true;notice('copyStatus','Отчёт скопирован в буфер обмена.','good');}else{notice('copyStatus','Браузер запретил копирование. Отчёт выделен: скопируйте его вручную (Ctrl+C).','warn');}
 }
 
-function render(){showFields();lastCalculation=null;saveInputs();const thresholds=renderThresholdSummary();const d=collect();if(!d){$('results').hidden=true;$('requirements').innerHTML='';notice('rangeMessage','Исправьте подсвеченные поля.','bad');notice('planStatus','Расчёт приостановлен.','bad');notice('currentSummary','Проверьте исходные данные.','bad');notice('priceSummary','Проверьте параметры.','bad');return;}const table=effectivePlans(d),n=getNeeds(d);if(autoBuy){[d.buyR,d.buyF]=suggested(d,n);$('buyR').value=d.buyR;$('buyF').value=d.buyF;mark($('buyR'),'');mark($('buyF'),'');}
+function render(){refreshTargetSelection();showFields();lastCalculation=null;saveInputs();const thresholds=renderThresholdSummary();const d=collect();if(!d){$('results').hidden=true;$('requirements').innerHTML='';notice('rangeMessage',$('target').value?'Исправьте подсвеченные поля.':'Выберите доступный целевой план.','bad');notice('planStatus','Расчёт приостановлен.','bad');notice('currentSummary','Проверьте исходные данные.','bad');notice('priceSummary','Проверьте параметры.','bad');return;}const table=effectivePlans(d),n=getNeeds(d);if(autoBuy){[d.buyR,d.buyF]=suggested(d,n);$('buyR').value=d.buyR;$('buyF').value=d.buyF;mark($('buyR'),'');mark($('buyF'),'');}
  const target=d.target;const base=currentCommission(d,table);const endR=d.r+d.buyR,endF=d.f+d.buyF,end=endR+endF,buy=d.buyR+d.buyF;const targetMet=qualify(end,endR,target)&&inRange(end,target);let after=choosePlan(end,endR,table,d.policy);if(d.custom&&targetMet)after=target;const afterC=after?.commission??0;const beforeIncome=d.total/d.rate,afterIncome=end/d.rate;const delta=afterC-base.value,increment=buy/d.rate,extra=delta+increment;const costR=cost(d.buyR,d.cR,d),costF=cost(d.buyF,d.cF,d),spend=costR+costF,profit=extra-spend;
  $('results').hidden=false;const sourceP=plans.find(p=>p.min===target.min);$('percentHint').textContent=d.custom?'Фиксированный минимум от нижней границы.':`По сохранённой таблице: ${num(sourceP.regional)} (${pct(sourceP.regional/sourceP.min*100)}).`;
  notice('currentSummary',`Стаж: ${$('tenure').value==='novice'?'первые 2 месяца включительно':'с 3-го месяца'}.\nВсего сейчас: ${num(d.total)} · СНГ: ${num(d.r)} (${pct(d.total?d.r/d.total*100:0)}) · Не СНГ: ${num(d.f)}.\nКомиссия без добива: ${money(base.value)} (${d.manual===null?levelName(base.p):'ручное значение'}).`);
@@ -210,6 +306,19 @@ function addEditorRow(p){const tr=document.createElement('tr');for(const key of 
 function drawEditor(){ $('editorRows').replaceChildren();plans.forEach(addEditorRow);$('editorError').hidden=true;}
 function readEditor(){return Array.from($('editorRows').rows).map(tr=>{const p={};for(const el of tr.querySelectorAll('input')){const key=el.dataset.key,v=el.value.trim();p[key]=key==='name'?v:['max','commission','noviceCommission'].includes(key)&&!v&&!el.validity.badInput?null:!v||el.validity.badInput?NaN:Number(v);}return p;});}
 function validateEditor(showSuccess){const rows=readEditor(),errors=planErrors(rows);let bad=!rows.length||rows.length>200||!['commission','noviceCommission'].every(k=>rows.some(p=>p[k]!==null));Array.from($('editorRows').rows).forEach((tr,i)=>{for(const el of tr.querySelectorAll('input')){const msg=errors[i][el.dataset.key]||'';mark(el,msg);if(msg)bad=true;}});$('editorError').hidden=!bad&&!showSuccess;notice('editorError',bad?'Исправьте выделенные поля. Нужен хотя бы один доступный уровень для каждой категории; диапазоны не должны пересекаться.':showSuccess?'Таблица корректна.':'',bad?'bad':'good');return bad?null:rows;}
-function init(){const saved=readStorage(PLAN_KEY);if(saved){if(validPlans(saved))plans=saved;else storageError();}else{const legacy=readStorage(LEGACY_PLAN_KEY);if(legacy){const migrated=migratePlans(legacy);if(migrated){plans=migrated;writeStorage(PLAN_KEY,plans);}else storageError();}}const state=readStorage(INPUT_KEY);const values={...DEFAULT_INPUTS,...(state?.values||{})};$('tenure').value=values.tenure==='novice'?'novice':'experienced';populateTargets(values.target);for(const id of Object.keys(DEFAULT_INPUTS)){if(id!=='target'&&id!=='tenure')$(id).value=values[id];}if($('target').value!==values.target||!state)setTargetPercent();autoBuy=state?.autoBuy!==false;drawEditor();restoreDraft();initProfiles();$('copyLog').addEventListener('click',copyDiagnostic);$('editor').addEventListener('toggle',saveDraft);for(const id of Object.keys(DEFAULT_INPUTS)){$(id).addEventListener(['tenure','target','baselineMode','currency','packMode','policy'].includes(id)?'change':'input',()=>{if(id==='tenure'){const old=$('target').value;populateTargets(old);if($('target').value!==old){setTargetPercent();autoBuy=true;}}if(id==='target'){setTargetPercent();autoBuy=true;}if(id==='buyR'||id==='buyF')autoBuy=false;render();});} $('autoFill').addEventListener('click',()=>{autoBuy=true;render();});$('resetInputs').addEventListener('click',()=>{removeStorage(INPUT_KEY);$('tenure').value=DEFAULT_INPUTS.tenure;populateTargets(DEFAULT_INPUTS.target);for(const id of Object.keys(DEFAULT_INPUTS))if(id!=='target')$(id).value=DEFAULT_INPUTS[id];setTargetPercent();autoBuy=true;render();});$('editorRows').addEventListener('input',()=>{validateEditor(false);saveDraft();});$('addRow').addEventListener('click',()=>{const rows=readEditor(),last=rows.at(-1);let min=last?.max!==null&&Number.isFinite(last?.max)?last.max+1:(last?.min||0)+10000;addEditorRow({name:'',min,max:null,regional:Math.round(min*.7),commission:[...rows].reverse().find(p=>p.commission!==null)?.commission??0,noviceCommission:[...rows].reverse().find(p=>p.noviceCommission!==null)?.noviceCommission??0});validateEditor(false);saveDraft();});$('saveRows').addEventListener('click',()=>{const rows=validateEditor(true);if(!rows)return;const old=$('target').value;plans=rows;writeStorage(PLAN_KEY,plans);saveDraft();populateTargets(old);if($('target').value!=='custom')setTargetPercent();autoBuy=true;render();notice('editorError','Таблица сохранена и применяется к расчётам.','good');});$('resetRows').addEventListener('click',()=>{if(!confirm('Восстановить заводскую таблицу? Все изменения уровней будут удалены.'))return;const old=$('target').value;plans=clone(DEFAULT_PLANS);removeStorage(PLAN_KEY);removeStorage(LEGACY_PLAN_KEY);populateTargets(old);if($('target').value!=='custom')setTargetPercent();drawEditor();saveDraft();autoBuy=true;render();});render();}
+function init(){const saved=readStorage(PLAN_KEY);if(saved){if(validPlans(saved))plans=saved;else storageError();}else{const legacy=readStorage(LEGACY_PLAN_KEY);if(legacy){const migrated=migratePlans(legacy);if(migrated){plans=migrated;writeStorage(PLAN_KEY,plans);}else storageError();}}const state=readStorage(INPUT_KEY);const values=restoredInputs(state?.values);$('tenure').value=values.tenure==='novice'?'novice':'experienced';populateTargets(values.target);for(const id of Object.keys(DEFAULT_INPUTS)){if(id!=='target'&&id!=='tenure')$(id).value=values[id];}if($('target').value!==values.target||!state)setTargetPercent();autoBuy=state?.autoBuy!==false;drawEditor();restoreDraft();initProfiles();$('copyLog').addEventListener('click',copyDiagnostic);$('editor').addEventListener('toggle',saveDraft);for(const id of Object.keys(DEFAULT_INPUTS)){
+  const event=['tenure','targetMode','target','baselineMode','currency','packMode','policy'].includes(id)?'change':'input';
+  $(id).addEventListener(event,()=>{
+   if(id==='tenure'){
+    const old=$('target').value;populateTargets(old);
+    if($('target').value!==old){setTargetPercent();autoBuy=true;}
+   }
+   if(id==='target'){
+    $('targetMode').value='manual';setTargetPercent();autoBuy=true;
+   }
+   if(id==='buyR'||id==='buyF')autoBuy=false;
+   render();
+  });
+ } $('autoFill').addEventListener('click',()=>{autoBuy=true;render();});$('resetInputs').addEventListener('click',()=>{removeStorage(INPUT_KEY);$('tenure').value=DEFAULT_INPUTS.tenure;populateTargets(DEFAULT_INPUTS.target);for(const id of Object.keys(DEFAULT_INPUTS))if(id!=='target')$(id).value=DEFAULT_INPUTS[id];setTargetPercent();autoBuy=true;render();});$('editorRows').addEventListener('input',()=>{validateEditor(false);saveDraft();});$('addRow').addEventListener('click',()=>{const rows=readEditor(),last=rows.at(-1);let min=last?.max!==null&&Number.isFinite(last?.max)?last.max+1:(last?.min||0)+10000;addEditorRow({name:'',min,max:null,regional:Math.round(min*.7),commission:[...rows].reverse().find(p=>p.commission!==null)?.commission??0,noviceCommission:[...rows].reverse().find(p=>p.noviceCommission!==null)?.noviceCommission??0});validateEditor(false);saveDraft();});$('saveRows').addEventListener('click',()=>{const rows=validateEditor(true);if(!rows)return;const old=$('target').value;plans=rows;writeStorage(PLAN_KEY,plans);saveDraft();populateTargets(old);if($('target').value!=='custom')setTargetPercent();autoBuy=true;render();notice('editorError','Таблица сохранена и применяется к расчётам.','good');});$('resetRows').addEventListener('click',()=>{if(!confirm('Восстановить заводскую таблицу? Все изменения уровней будут удалены.'))return;const old=$('target').value;plans=clone(DEFAULT_PLANS);removeStorage(PLAN_KEY);removeStorage(LEGACY_PLAN_KEY);populateTargets(old);if($('target').value!=='custom')setTargetPercent();drawEditor();saveDraft();autoBuy=true;render();});render();}
 if(typeof document!=='undefined')init();
-if(typeof module!=='undefined')module.exports={DEFAULT_PLANS,choosePlan,uniformThreshold,cappedThreshold,cost,getNeeds,suggested,planErrors,validPlans,activePlans,migratePlans,thresholdPricing,calculateThresholds,nextProfileSequence,profileNameError,validProfileStore,DEFAULT_INPUTS};
+if(typeof module!=='undefined')module.exports={DEFAULT_PLANS,choosePlan,uniformThreshold,cappedThreshold,cost,getNeeds,suggested,planErrors,validPlans,activePlans,migratePlans,thresholdPricing,calculateThresholds,nextProfileSequence,profileNameError,validProfileStore,DEFAULT_INPUTS,nearestTargetPlan,restoredInputs,currentScenarioInputs,calculateCurrentScenarios};
