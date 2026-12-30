@@ -4,7 +4,8 @@ const DEFAULT_PLANS = [
  ['E',5000,9999,3500,null],['D',10000,29999,7000,85],['C',30000,49999,21000,240],['B−',50000,79999,35000,400],['B+',80000,119999,56000,600],['A',120000,159999,84000,900],
  ['S1',160000,199999,112000,1200],['S2',200000,259999,140000,1500],['S3',260000,329999,168000,1800],['S4',330000,429999,210000,2200],['S5',430000,549999,266000,2800],['S6',550000,679999,333000,3500],['S7',680000,849999,400000,4200],['S8',850000,1049999,500000,5200],['S9',1050000,1299999,595000,6200],['S10',1300000,1599999,690000,7200],['S11',1600000,1999999,825000,8600],['S12',2000000,2499999,1000000,10400],['S13',2500000,3199999,1250000,13000],['S14',3200000,3999999,1520000,16000],['S15',4000000,4999999,1900000,20000],['S16',5000000,null,2370000,25000]
 ].map(([name,min,max,regional,commission])=>({name,min,max,regional,commission,noviceCommission:({E:50,D:100,C:280})[name]??commission}));
-const DEFAULT_INPUTS={tenure:'experienced',regional:'28150',foreign:'23411',targetMode:'auto',target:'50000',percent:'70',rate:'210',baselineMode:'auto',manualCommission:'240',policy:'fallback',customMin:'80000',customMax:'119999',customCommission:'600',currency:'USD',rubRate:'87',usdtRate:'1.032',pack:'5000',ratio:'1',priceR:'102.82',priceF:'102.82',packMode:'linear',buyR:'6850',buyF:'0'};
+const WITHDRAWAL_BEANS_PER_USD=210;
+const DEFAULT_INPUTS={tenure:'experienced',regional:'28150',foreign:'23411',targetMode:'auto',target:'50000',percent:'70',baselineMode:'auto',manualCommission:'240',policy:'fallback',customMin:'80000',customMax:'119999',customCommission:'600',currency:'USD',rubRate:'87',usdtRate:'1.032',pack:'5000',ratio:'1',priceR:'102.82',priceF:'102.82',packMode:'linear',buyR:'6850',buyF:'0'};
 const PLAN_KEY='bigo-calculator.plans.v2', LEGACY_PLAN_KEY='bigo-calculator.plans.v1', INPUT_KEY='bigo-calculator.inputs.v1';
 const $=id=>document.getElementById(id);
 const clone=x=>JSON.parse(JSON.stringify(x));
@@ -24,7 +25,7 @@ const floor=x=>Math.floor(x+1e-9);
 let plans=clone(DEFAULT_PLANS), autoBuy=true, storageMessage='', lastCalculation=null;
 const DRAFT_KEY='bigo-calculator.editor-draft.v1';
 const PROFILE_KEY='bigo-calculator.profiles.v1';
-const APP_VERSION='4.3.0';
+const APP_VERSION='4.3.1';
 let lastRenderedTarget=null;
 let profileStore={version:1,activeId:null,entries:[]}, profilesReady=false;
 function storageError(){storageMessage='Локальное хранилище недоступно или повреждено. Изменения могут не сохраниться после закрытия страницы.';$('storageStatus').hidden=false;$('storageStatus').textContent=storageMessage;}
@@ -107,18 +108,19 @@ function refreshTargetSelection(){
 }
 function restoredInputs(saved){
  const values={...DEFAULT_INPUTS,...saved};
+ delete values.rate;
  if(saved?.targetMode!=='auto'&&saved?.targetMode!=='manual')values.targetMode=saved?.target==='custom'?'manual':'auto';
  return values;
 }
 function showFields(){const custom=$('target').value==='custom';$('customFields').hidden=!custom;$('manualWrap').hidden=$('baselineMode').value!=='manual';$('rubWrap').hidden=$('currency').value!=='RUB';$('usdtWrap').hidden=$('currency').value==='USD';}
 function getNumber(id,opts={}){const el=$(id);const v=el.value.trim();const n=Number(v);let msg='';if(!v&&opts.optional){mark(el,'');return null;}if(!v||!Number.isFinite(n)||el.validity.badInput)msg='Введите число';else if(opts.integer&&!Number.isSafeInteger(n))msg='Требуется целое число';else if(n<(opts.min??0)||n>(opts.max??1e9))msg='Допустимо: '+(opts.min??0)+'–'+(opts.max??1e9);mark(el,msg);if(msg)throw new Error(id);return n;}
-function collect(){let bad=false;const read=(id,opts)=>{try{return getNumber(id,opts);}catch{bad=true;return NaN;}};const integer={integer:true};const positive={min:0.000001};const r=read('regional',integer),f=read('foreign',integer),percent=read('percent',{max:100}),rate=read('rate',positive),pack=read('pack',{integer:true,min:1}),ratio=read('ratio',positive),priceR=read('priceR'),priceF=read('priceF');
+function collect(){let bad=false;const read=(id,opts)=>{try{return getNumber(id,opts);}catch{bad=true;return NaN;}};const integer={integer:true};const positive={min:0.000001};const r=read('regional',integer),f=read('foreign',integer),percent=read('percent',{max:100}),pack=read('pack',{integer:true,min:1}),ratio=read('ratio',positive),priceR=read('priceR'),priceF=read('priceF');
  const currency=$('currency').value;const rub=currency==='RUB'?read('rubRate',positive):1;const usdt=currency!=='USD'?read('usdtRate',positive):1;const manual=$('baselineMode').value==='manual'?read('manualCommission'):null;
  let target;const custom=$('target').value==='custom';if(custom){const min=read('customMin',{integer:true,min:1}),max=read('customMax',{integer:true,min:1,optional:true}),commission=read('customCommission');if(max!==null&&Number.isFinite(max)&&max<min){mark($('customMax'),'Верхняя граница меньше нижней');bad=true;}target={name:'Custom',min,max,commission,regional:ceil(min*percent/100)};}else{const p=availablePlans().find(p=>String(p.min)===$('target').value);if(!p)return null;target={...p,regional:Math.abs(percent-p.regional/p.min*100)<1e-10?p.regional:ceil(p.min*percent/100)};}
  const buyR=autoBuy?0:read('buyR',integer),buyF=autoBuy?0:read('buyF',integer);if(bad)return null;
  const fx=currency==='RUB'?usdt/rub:currency==='USDT'?usdt:1;const packBeans=pack*ratio;const cR=priceR*fx,cF=priceF*fx;const mode=$('packMode').value;const policy=$('policy').value;
  if(!Number.isSafeInteger(Math.round(packBeans))||packBeans<1||Math.abs(packBeans-Math.round(packBeans))>1e-7){mark($('ratio'),'Один пакет должен давать целое положительное число бобов');return null;}
- return {r,f,total:r+f,percent,rate,packBeans,cR,cF,uR:cR/packBeans,uF:cF/packBeans,mode,policy,manual,target,custom,buyR,buyF};}
+ return {r,f,total:r+f,percent,rate:WITHDRAWAL_BEANS_PER_USD,packBeans,cR,cF,uR:cR/packBeans,uF:cF/packBeans,mode,policy,manual,target,custom,buyR,buyF};}
 function effectivePlans(d){const available=availablePlans();return d.custom?available:available.map(p=>p.min===d.target.min?d.target:p);}
 function qualify(total,regional,p){return total>=p.min&&regional>=p.regional;}
 function inRange(total,p){return total>=p.min&&(p.max===null||total<=p.max);}
@@ -139,12 +141,12 @@ function inputNumber(values,key,min=0,max=MAX_BEANS){
 }
 function thresholdPricing(values){
  const read=(key,min=0,max=MAX_BEANS)=>inputNumber(values,key,min,max);
- const rate=read('rate',0.000001),pack=read('pack',1),ratio=read('ratio',0.000001),price=read('priceR');
+ const pack=read('pack',1),ratio=read('ratio',0.000001),price=read('priceR');
  const rub=values.currency==='RUB'?read('rubRate',0.000001):1,usdt=values.currency!=='USD'?read('usdtRate',0.000001):1;
  const packBeans=pack*ratio;
- if(!['USD','RUB','USDT'].includes(values.currency)||!['linear','whole'].includes(values.packMode)||![rate,pack,ratio,price,rub,usdt].every(Number.isFinite)||!Number.isSafeInteger(pack)||!Number.isSafeInteger(Math.round(packBeans))||packBeans<1||Math.abs(packBeans-Math.round(packBeans))>1e-7)return null;
+ if(!['USD','RUB','USDT'].includes(values.currency)||!['linear','whole'].includes(values.packMode)||![pack,ratio,price,rub,usdt].every(Number.isFinite)||!Number.isSafeInteger(pack)||!Number.isSafeInteger(Math.round(packBeans))||packBeans<1||Math.abs(packBeans-Math.round(packBeans))>1e-7)return null;
  const fx=usdt/rub;
- return {rate,packBeans,cR:price*fx,mode:values.packMode,fx};
+ return {rate:WITHDRAWAL_BEANS_PER_USD,packBeans,cR:price*fx,mode:values.packMode,fx};
 }
 function calculateThresholds(d,table){
  const rows=[...table].sort((a,b)=>a.min-b.min);
@@ -202,8 +204,8 @@ function renderThresholdTable(d,table,current){
 }
 function renderThresholdSummary(){
  const values=inputValues(),d=thresholdPricing(values);$('thresholdTable').hidden=!d;$('thresholdStatus').hidden=!!d;$('thresholdPriceSummary').hidden=!d;$('thresholdScrollHint').hidden=!d;$('thresholdCurrentSummary').hidden=!d;
- if(!d){notice('thresholdStatus','Для сводной таблицы укажите корректные цену СНГ, размер пакета, валютные курсы и курс вывода.','bad');return null;}
- $('thresholdPriceSummary').textContent=`Стаж: ${$('tenure').value==='novice'?'первые 2 месяца':'с 3-го месяца'}. Пакет: ${money(d.cR)} за ${num(d.packBeans)} бобов СНГ. Вывод: ${num(d.rate)} бобов за 1 $. Покупка: ${d.mode==='whole'?'целыми пакетами':'пропорционально'}.`;
+ if(!d){notice('thresholdStatus','Для сводной таблицы укажите корректные цену СНГ, размер пакета и валютные курсы.','bad');return null;}
+ $('thresholdPriceSummary').textContent=`Стаж: ${$('tenure').value==='novice'?'первые 2 месяца':'с 3-го месяца'}. Пакет: ${money(d.cR)} за ${num(d.packBeans)} бобов СНГ. Покупка: ${d.mode==='whole'?'целыми пакетами':'пропорционально'}.`;
  const current=currentScenarioInputs(values,d);
  $('thresholdCurrentSummary').textContent=current?`Текущие бобы: ${num(current.total)} (СНГ ${num(current.r)}, не СНГ ${num(current.f)}). В последних шести строках — расчёт минимального добива до каждого плана.`:'Для проверки текущей окупаемости заполните количество бобов, обе цены и ручную комиссию, если она включена.';
  const percent=inputNumber(values,'percent',0,100);
@@ -297,7 +299,10 @@ function render(){refreshTargetSelection();showFields();lastCalculation=null;sav
  let planMessage=targetMet?'Условия выбранного плана выполнены.':`Выбранный план не выполнен: ${end<target.min?'не хватает '+num(target.min-end)+' бобов всего; ':''}${endR<target.regional?'не хватает '+num(target.regional-endR)+' СНГ; ':''}${target.max!==null&&end>target.max?'превышена верхняя граница на '+num(end-target.max)+'; ':''}`;planMessage+=`\nИтог: ${num(end)} всего, ${num(endR)} СНГ, ${num(endF)} не СНГ. Расчётная комиссия: ${money(afterC)} (${levelName(after)}).`;notice('planStatus',planMessage,targetMet?'good':'bad');
  $('profitCards').innerHTML=renderMetric('Чистый доход без добива',money(beforeIncome+base.value))+renderMetric('Чистый доход с добивом',money(afterIncome+afterC-spend))+renderMetric('Чистая выгода от добива',signed(profit),status(profit),spend?pct(profit/spend*100)+' от затрат':'Без затрат');
  const rows=[['Уже заработано бобов',num(d.total),num(d.total)],['Докупается СНГ','0',num(d.buyR)],['Докупается не СНГ','0',num(d.buyF)],['Всего куплено','0',num(buy)],['Итоговое количество бобов',num(d.total),num(end)],['Итоговое количество СНГ',num(d.r),num(endR)],['Итоговое количество не СНГ',num(d.f),num(endF)],['Выполненный план',d.manual===null?levelName(base.p):'Комиссия вручную',levelName(after)],['Доход от вывода всех бобов',money(beforeIncome),money(afterIncome)],['Комиссия ведущего',money(base.value),money(afterC)],['Общая выручка',money(beforeIncome+base.value),money(afterIncome+afterC)],['Стоимость добива',money(0),money(spend)],['Чистый доход',money(beforeIncome+base.value),money(afterIncome+afterC-spend)]];$('comparison').innerHTML=rows.map(([l,...v])=>row(l,v,l==='Чистый доход'?'emphasis':'')).join('');
- const fallbackUsed=after&&!inRange(end,after)||base.p&&!inRange(d.total,base.p);$('commissionNote').textContent=(fallbackUsed?'Применено правило начисления комиссии нижнего уровня при превышении его диапазона. ':'')+(d.custom?'Custom — гипотетический план для сценария с добивом; базовая комиссия определяется по сохранённой таблице. ':'')+(d.manual!==null?'Базовая комиссия указана вручную. ':'')+'Проверяются только условия по бобам, не часы эфиров и дни.';
+ const fallbackUsed=after&&!inRange(end,after)||base.p&&!inRange(d.total,base.p);
+ const commissionNote=$('commissionNote');
+ commissionNote.textContent=[fallbackUsed?'Применено правило начисления комиссии нижнего уровня при превышении его диапазона.':'',d.custom?'Custom — гипотетический план для сценария с добивом; базовая комиссия определяется по сохранённой таблице.':'',d.manual!==null?'Базовая комиссия указана вручную.':''].filter(Boolean).join(' ');
+ commissionNote.hidden=!commissionNote.textContent;
  const targetDelta=target.commission-base.value,maxR=uniformThreshold(d,targetDelta,d.cR),maxF=uniformThreshold(d,targetDelta,d.cF);const maxPrice=buy?extra/(d.mode==='whole'?Math.ceil(d.buyR/d.packBeans-1e-10)+Math.ceil(d.buyF/d.packBeans-1e-10):buy/d.packBeans):NaN;const theoretical=maxR===null?null:Math.max(0,target.min-maxR);const minAllocation=suggested(d,n),minSpend=cost(minAllocation[0],d.cR,d)+cost(minAllocation[1],d.cF,d),minProfit=targetDelta+n.reqTotal/d.rate-minSpend;const econ=[['Комиссия без добива',money(base.value)],['Комиссия с добивом',money(afterC)],['Прирост комиссии',signed(delta)],['Доход от купленных бобов при выводе',money(increment)],['Прирост комиссии + доход от купленных бобов',money(extra)],['Стоимость добива СНГ',money(costR)],['Стоимость добива не СНГ',money(costF)],['Стоимость добива всего',money(spend)],['Чистая выгода',signed(profit)],['Рентабельность вложений',spend?pct(profit/spend*100):'—'],['Максимальная безубыточная стоимость данного добива',extra<0?'Недостижима':money(extra)],['Максимальная средняя цена пакета для данного добива',buy&&extra>=0?money(maxPrice):'—'],['Запас до убытка / нехватка выручки',signed(profit)],['Безубыточный объём добива только СНГ (целевой план)',maxR===null?'Недостижим':num(maxR)],['Безубыточный объём добива только не СНГ (целевой план)',maxF===null?'Недостижим':num(maxF)],['Минимум уже заработанных бобов (если весь добив СНГ)',theoretical===null?'Недостижим':num(theoretical)],['Чистая выгода минимального добива до выбранного плана',rangeImpossible?'План недостижим':signed(minProfit)]];
  $('economics').innerHTML=econ.map(([l,v])=>row(l,[v],['Чистая выгода','Стоимость добива всего','Минимум уже заработанных бобов (если весь добив СНГ)'].includes(l)?'emphasis':'')).join('');$('thresholdNote').textContent='Порог выбранного плана использует текущую комиссию без добива и предполагает получение комиссии выбранного плана. При разных ценах показаны отдельные пороги для каждого типа; покупать только не СНГ можно лишь при выполненном региональном минимуме. Для оплаты пакетами справочный порог рассчитан по полностью оплачиваемым пакетам; конкретный сценарий проверяется по фактической цене. Если комиссия меняется при перебиве, сравнение двух сценариев учитывает фактический расчётный уровень.';
  lastCalculation={normalizedInputs:d,effectivePlans:table,requirements:{...n,rangeImpossible,minimumAllocation:{regional:minAllocation[0],foreign:minAllocation[1],total:n.reqTotal,cost:minSpend,profit:minProfit}},targetMet,selectedTarget:target,baseline:{plan:base.p,commission:base.value,regional:d.r,foreign:d.f,total:d.total,withdrawalIncome:beforeIncome,revenue:beforeIncome+base.value,purchaseCost:0,netIncome:beforeIncome+base.value},withPurchase:{plan:after,commission:afterC,regional:endR,foreign:endF,total:end,purchasedRegional:d.buyR,purchasedForeign:d.buyF,purchasedTotal:buy,withdrawalIncome:afterIncome,revenue:afterIncome+afterC,purchaseCost:spend,netIncome:afterIncome+afterC-spend},economics:{commissionIncrease:delta,purchasedBeansWithdrawalIncome:increment,additionalRevenue:extra,regionalPurchaseCost:costR,foreignPurchaseCost:costF,totalPurchaseCost:spend,netProfit:profit,returnOnInvestmentPercent:spend?profit/spend*100:null,maximumBreakEvenSpend:extra<0?null:extra,maximumBreakEvenAveragePackPrice:buy&&extra>=0?maxPrice:null,marginToLoss:profit,targetCommissionIncrease:targetDelta,breakEvenRegionalBeans:maxR,breakEvenForeignBeans:maxF,minimumEarnedBeansAllRegional:theoretical,minimumPurchaseProfit:minProfit},fallbackUsed:!!fallbackUsed,thresholds};

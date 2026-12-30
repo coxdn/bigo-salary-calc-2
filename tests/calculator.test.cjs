@@ -40,8 +40,17 @@ test('whole-package thresholds agree with exhaustive search including capped par
 test('free purchases remain capped and invalid pricing suspends the summary',()=>{
  const pricing=thresholdPricing({...DEFAULT_INPUTS,priceR:'0'});
  for(const x of calculateThresholds(pricing,activePlans(DEFAULT_PLANS,'experienced')))assert.equal(x.minEarn,x.prev?.min??0);
- for(const change of [{priceR:''},{priceR:'-1'},{rate:'0'},{pack:'1.5'},{ratio:'0.0003'},{currency:'RUB',rubRate:''},{currency:'USDT',usdtRate:'NaN'}])assert.equal(thresholdPricing({...DEFAULT_INPUTS,...change}),null);
+ for(const change of [{priceR:''},{priceR:'-1'},{pack:'1.5'},{ratio:'0.0003'},{currency:'RUB',rubRate:''},{currency:'USDT',usdtRate:'NaN'}])assert.equal(thresholdPricing({...DEFAULT_INPUTS,...change}),null);
  assert.ok(thresholdPricing({...DEFAULT_INPUTS,regional:'',target:'custom',customMin:'',priceF:''}));
+});
+
+test('withdrawal rate remains fixed when restoring older profiles or pricing inputs',()=>{
+ const oldValues={...DEFAULT_INPUTS,rate:'999'};
+ const profile={id:'old-rate',sequence:1,name:'001',values:oldValues,autoBuy:true,plans:structuredClone(DEFAULT_PLANS)};
+ assert.ok(validProfileStore({version:1,activeId:profile.id,entries:[profile]}));
+ assert.equal('rate' in restoredInputs(oldValues),false);
+ for(const rate of ['999','0',''])assert.equal(thresholdPricing({...DEFAULT_INPUTS,rate}).rate,210);
+ assert.deepEqual(calculateThresholds(thresholdPricing(oldValues),activePlans(DEFAULT_PLANS,'experienced')),calculateThresholds(thresholdPricing(DEFAULT_INPUTS),activePlans(DEFAULT_PLANS,'experienced')));
 });
 
 test('profile numbering is stable after renames and avoids manually occupied names',()=>{
