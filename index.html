@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>BIGO — калькулятор добива</title>
-<link rel="stylesheet" href="style.css?v=4.3.0"><script defer src="app.js?v=4.3.2"></script>
+<link rel="stylesheet" href="style.css?v=4.4.0"><script defer src="app.js?v=4.4.0"></script>
 </head>
 <body><main>
 <header><div><p class="eyebrow">BIGO · ФИНАНСОВЫЙ КАЛЬКУЛЯТОР</p><h1>Калькулятор добива</h1><p>Порог безубыточности, региональные условия и чистая прибыль. Все расчёты в долларах США.</p></div><div class="actions header-actions"><button id="copyLog" type="button">Копировать JSON-лог</button><button id="resetInputs" class="secondary">Сбросить ввод</button></div></header>
@@ -29,12 +29,21 @@
 <label>Текущие бобы СНГ<input id="regional" type="number" min="0" step="1" value="28150"><small class="error"></small></label>
 <label>Текущие бобы не СНГ<input id="foreign" type="number" min="0" step="1" value="23411"><small class="error"></small></label>
 <label>Стаж ведущего<select id="tenure"><option value="novice">Первые 2 месяца включительно</option><option value="experienced" selected>С 3-го месяца и далее</option></select><small class="error"></small><small>Определяет доступные уровни и комиссии.</small></label>
-<label>Подбор целевого плана<select id="targetMode"><option value="auto" selected>Автоматически — следующий</option><option value="manual">Вручную</option></select><small class="error"></small></label>
 <label>Целевой план<select id="target" aria-describedby="targetSelectionStatus"></select><small class="error"></small><small id="targetSelectionStatus" role="status" aria-live="polite" aria-atomic="true"></small></label>
 <label>Региональный минимум, % от нижней границы<input id="percent" type="number" min="0" max="100" step="any"><small class="error"></small><small id="percentHint"></small></label>
 <label>Комиссия без добива<select id="baselineMode"><option value="auto">Автоматически по таблице</option><option value="manual">Указать вручную</option></select><small class="error"></small></label>
 <label id="manualWrap" hidden>Комиссия без добива, $<input id="manualCommission" type="number" min="0" step="any" value="240"><small class="error"></small></label>
 <label>Если превышен диапазон, но региональный минимум следующего уровня не выполнен<select id="policy"><option value="fallback">Высший уровень с выполненными минимумами</option><option value="strict">Только уровень текущего диапазона (иначе 0 $)</option></select><small class="error"></small></label>
+</div>
+<div class="target-mode-field">
+<span id="targetModeHeading" class="target-mode-label">Подбор целевого плана</span>
+<input id="targetMode" type="hidden" value="auto">
+<div id="targetModeControl" class="target-mode-control" role="group" aria-labelledby="targetModeHeading" data-mode="auto">
+<button type="button" data-target-mode="auto" aria-pressed="true">Ближайший</button>
+<button type="button" data-target-mode="profit" aria-pressed="false">По выгоде</button>
+<button type="button" data-target-mode="manual" aria-pressed="false">Вручную</button>
+</div>
+<small id="targetModeDescription">Ближайший достижимый план с учётом минимума СНГ.</small>
 </div><div id="customFields" class="fields subpanel" hidden>
 <label>Custom — нижняя граница<input id="customMin" type="number" min="1" step="1" value="80000"><small class="error"></small></label>
 <label>Custom — верхняя граница (пусто = без лимита)<input id="customMax" type="number" min="1" step="1" value="119999"><small class="error"></small></label>
@@ -60,14 +69,18 @@
 </div>
 <section><details id="editor"><summary>6. Редактор таблицы планов</summary><p>Заводские значения взяты из предоставленной таблицы для обеих категорий стажа. Пустая комиссия означает, что уровень закрыт для этой категории; 0 означает доступный уровень без комиссии. Верхняя граница последнего уровня может быть пустой. Изменения применяются только после сохранения корректной таблицы.</p><div class="tablewrap"><table class="editor"><thead><tr><th>Уровень</th><th>От бобов</th><th>До бобов</th><th>Минимум СНГ</th><th>Комиссия до 2 мес., $</th><th>Комиссия с 3 мес., $</th><th>Действие</th></tr></thead><tbody id="editorRows"></tbody></table></div><p id="editorError" class="notice" hidden></p><div class="actions"><button id="addRow" class="secondary">Добавить уровень</button><button id="saveRows">Сохранить таблицу</button><button id="resetRows" class="secondary">Восстановить заводскую</button></div></details></section>
 <section id="thresholdSection" aria-labelledby="thresholdHeading">
-<h2 id="thresholdHeading">7. Сводная таблица порогов безубыточности — все планы</h2>
-<p class="muted">Все доступные планы для выбранного стажа. Для каждого плана показан переход с предыдущего доступного уровня; весь добив покупается по цене СНГ. Все денежные значения — в долларах США.</p>
-<p id="thresholdPriceSummary" class="notice"></p>
-<p class="muted">Справочный порог показывает, сколько бобов нужно заработать самостоятельно, чтобы добив до следующего уровня не дал убытка. В последних шести строках показана окупаемость уже для ваших текущих бобов, с учётом цен обоих типов и минимального добива.</p>
+<h2 id="thresholdHeading">7. Сравнение добива по всем планам</h2>
+<p class="muted">Расчёт по вашим текущим бобам, ценам и комиссии. Все суммы — в долларах США.</p>
 <p id="thresholdCurrentSummary" class="notice"></p>
 <p id="thresholdStatus" class="notice" role="status" hidden></p>
-<p id="thresholdScrollHint" class="table-scroll-hint">Прокрутите таблицу вправо, чтобы увидеть остальные планы. Подписи строк закреплены.</p>
-<div id="thresholdTable" class="tablewrap" role="region" aria-label="Пороги безубыточности по всем планам" aria-describedby="thresholdScrollHint" tabindex="0"></div>
+<p id="thresholdScrollHint" class="table-scroll-hint">Прокрутите таблицу вправо. Подписи закреплены, кнопки «?» открывают пояснения.</p>
+<div id="thresholdTable" class="tablewrap threshold-scroll" role="region" aria-label="Фактический добив по всем планам" aria-describedby="thresholdScrollHint" tabindex="0"></div>
+<details id="thresholdReference" class="threshold-reference">
+<summary>Справочные пороги безубыточности</summary>
+<p class="muted">Условный пример перехода с предыдущего уровня к нижней границе следующего. Для расчёта предполагается покупка только бобов СНГ.</p>
+<p id="thresholdPriceSummary" class="notice"></p>
+<div id="thresholdReferenceTable" class="tablewrap threshold-scroll" role="region" aria-label="Справочные пороги безубыточности" tabindex="0"></div>
+</details>
 </section>
 <footer>Автономный файл: данные сохраняются только в локальном хранилище браузера, если оно доступно. Комиссия определяется по выбранному правилу; реальные условия платформы необходимо подтвердить отдельно.</footer>
-</main></body></html>
+</main><div id="calcTooltip" class="calc-tooltip" role="tooltip" hidden></div></body></html>

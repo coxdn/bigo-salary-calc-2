@@ -1,6 +1,6 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {DEFAULT_PLANS,DEFAULT_INPUTS,activePlans,thresholdPricing,calculateThresholds,cost,nextProfileSequence,profileNameError,validProfileStore,nearestTargetPlan,restoredInputs,currentScenarioInputs,calculateCurrentScenarios}=require('../app.js');
+const {DEFAULT_PLANS,DEFAULT_INPUTS,activePlans,thresholdPricing,calculateThresholds,cost,nextProfileSequence,profileNameError,validProfileStore,nearestTargetPlan,restoredInputs,currentScenarioInputs,calculateCurrentScenarios,minimumEarnToProfit,recommendProfitablePlan,choosePlan,getNeeds,suggested}=require('../app.js');
 
 test('the first four thresholds match the supplied reference and each is the exact integer boundary',()=>{
  const pricing=thresholdPricing(DEFAULT_INPUTS);
@@ -72,16 +72,16 @@ test('profile storage validation preserves arbitrary entered strings and rejects
  assert.equal(validProfileStore({...store,entries:[{...entry,draft:{rows:[{}]}}]}),false);
 });
 
-test('automatic target advances to the next total-bean threshold even if the current range misses its regional minimum',()=>{
+test('nearest target selects the first reachable incomplete plan, including the current total range',()=>{
  const experienced=activePlans(DEFAULT_PLANS,'experienced'),novice=activePlans(DEFAULT_PLANS,'novice');
  const target=(r,f,table=experienced)=>nearestTargetPlan(r,f,table)?.name;
  assert.equal(target(0,0),'D');assert.equal(target(0,0,novice),'E');
  assert.equal(target(3000,26999),'C');
- assert.equal(target(3000,27000),'B−');
- assert.equal(target(10000,20000),'B−');
+ assert.equal(target(3000,27000),'C');
+ assert.equal(target(10000,20000),'C');
  assert.equal(target(21000,9000),'B−');
- assert.equal(target(3000,27000,novice),'B−');
- assert.equal(target(28150,23411),'B+');
+ assert.equal(target(3000,27000,novice),'C');
+ assert.equal(target(28150,23411),'B−');
  assert.equal(target(35000,15000),'B+');
  assert.equal(target(20000,59000),'B+');
  assert.equal(target(0,79000),'S1'); // B+ and A would exceed their upper bounds after the regional top-up.
@@ -99,6 +99,48 @@ test('saved profiles from the previous version adopt automatic selection and pre
  assert.equal(restoredInputs(legacy).targetMode,'auto');
  assert.equal(restoredInputs({...legacy,target:'custom'}).targetMode,'manual');
  assert.equal(restoredInputs({...legacy,targetMode:'manual'}).targetMode,'manual');
+ assert.equal(restoredInputs({...legacy,targetMode:'profit'}).targetMode,'profit');
+ assert.ok(validProfileStore({version:1,activeId:'old',entries:[{...entry,values:{...legacy,targetMode:'profit'}}]}));
+});
+
+test('the supplied current scenario distinguishes required purchases and extra earned СНГ from its reference threshold',()=>{
+ const values={...DEFAULT_INPUTS,regional:'10256',foreign:'19918',priceR:'102.88',priceF:'102.88'};
+ const pricing=thresholdPricing(values),table=activePlans(DEFAULT_PLANS,'experienced'),current=currentScenarioInputs(values,pricing);
+ const reference=calculateThresholds(pricing,table)[1],actual=calculateCurrentScenarios(current,table)[1];
+ assert.equal(reference.minEarn,20199);assert.equal(reference.buy,9801);
+ assert.equal(actual.buy,10744);assert.equal(actual.regionalAfter,21000);assert.equal(actual.totalAfter,40918);
+ assert.equal(actual.extraEarn,943);assert.ok(Math.abs(actual.netProfit+14.906639238095238)<1e-8);
+ assert.equal(recommendProfitablePlan(current,table).plan.name,'C');
+ const future={...current,r:current.r+943,total:current.total+943};
+ assert.ok(calculateCurrentScenarios(future,table)[1].netProfit>=0);
+});
+
+test('profit mode changes plan with prices while nearest mode is independent of prices',()=>{
+ const table=activePlans(DEFAULT_PLANS,'experienced');
+ const values={...DEFAULT_INPUTS,regional:'37000',foreign:'15000',priceR:'60'};
+ const cheap=recommendProfitablePlan(currentScenarioInputs(values,thresholdPricing(values)),table);
+ const expensiveValues={...values,priceR:'160'};
+ const expensive=recommendProfitablePlan(currentScenarioInputs(expensiveValues,thresholdPricing(expensiveValues)),table);
+ assert.equal(cheap.plan.name,'A');assert.equal(cheap.extraEarn,0);
+ assert.equal(expensive.plan.name,'B+');assert.ok(expensive.extraEarn>0);
+ assert.equal(nearestTargetPlan(37000,15000,table).name,'B+');
+});
+
+test('additional earned СНГ threshold matches exhaustive calculations in linear and whole-package modes',()=>{
+ const table=[{name:'A',min:5,max:12,regional:3,commission:0.1},{name:'B',min:13,max:22,regional:8,commission:0.8},{name:'C',min:23,max:40,regional:15,commission:2},{name:'D',min:42,max:null,regional:24,commission:3}];
+ for(const mode of ['linear','whole'])for(const policy of ['fallback','strict'])for(const packBeans of [4,7])for(const cR of [0.05,0.7,2])for(const cF of [0.1,1.1])for(const manual of [null,0.5])for(const [r,f] of [[0,0],[2,9],[10,2],[5,17],[22,2]]){
+  const d={mode,policy,packBeans,cR,cF,uR:cR/packBeans,uF:cF/packBeans,rate:210,manual,r,f,total:r+f};
+  for(const plan of table){
+   const initial=getNeeds({...d,target:plan});let expected=null;
+   if(initial.reqTotal<=initial.maxAdd)for(let x=0;x<initial.reqTotal;x++){
+    const future={...d,r:r+x,total:r+f+x},needs=getNeeds({...future,target:plan});
+    const [buyR,buyF]=suggested(future,needs),base=manual??(choosePlan(future.total,future.r,table,policy)?.commission??0);
+    const profit=plan.commission-base+needs.reqTotal/d.rate-cost(buyR,cR,d)-cost(buyF,cF,d);
+    if(profit>=-1e-8){expected=x;break;}
+   }
+   assert.equal(minimumEarnToProfit(d,plan,table),expected,JSON.stringify({d,plan}));
+  }
+ }
 });
 
 test('current profitability uses entered beans instead of assuming the theoretical break-even amount',()=>{
